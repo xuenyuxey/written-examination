@@ -1,0 +1,80 @@
+name: db-instance-manager
+
+x-common-env: &common-env
+  DJANGO_SETTINGS_MODULE: config.settings.prod
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?请先在 .env 中设置 DJANGO_SECRET_KEY}
+  DEBUG: "False"
+  ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,web}
+  DATABASE_URL: postgres://postgres:postgres@db:5432/db_instance_manager
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  CREDENTIAL_ENCRYPTION_KEYS: ${CREDENTIAL_ENCRYPTION_KEYS:?请先在 .env 中设置 CREDENTIAL_ENCRYPTION_KEYS}
+  CREDENTIAL_ENCRYPTION_KEY_VERSION: ${CREDENTIAL_ENCRYPTION_KEY_VERSION:-1}
+  SIMULATE_PASSWORD_CHANGE: ${SIMULATE_PASSWORD_CHANGE:-False}
+  CREDENTIAL_CONNECT_TIMEOUT: ${CREDENTIAL_CONNECT_TIMEOUT:-5}
+  CREDENTIAL_ROTATION_STALE_MINUTES: ${CREDENTIAL_ROTATION_STALE_MINUTES:-15}
+  PROBE_TIMEOUT_SECONDS: ${PROBE_TIMEOUT_SECONDS:-3}
+  PROBE_MAX_WORKERS: ${PROBE_MAX_WORKERS:-10}
+  REQUEST_METRICS_ENABLED: ${REQUEST_METRICS_ENABLED:-True}
+  REQUEST_METRIC_SAMPLE_RATE: ${REQUEST_METRIC_SAMPLE_RATE:-1.0}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: db_instance_manager
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d db_instance_manager"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build: .
+    command: >
+      sh -c "python manage.py migrate &&
+             python manage.py collectstatic --noinput &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3"
+    environment: *common-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: celery -A config worker -l info --concurrency=2
+    environment: *common-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  beat:
+    build: .
+    command: celery -A config beat -l info
+    environment: *common-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
