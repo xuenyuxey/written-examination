@@ -47,6 +47,11 @@ class ProbeBatchResultSerializer(serializers.Serializer):
     missing_instance_ids = serializers.ListField(child=serializers.IntegerField())
 
 
+class RotationTaskSerializer(serializers.Serializer):
+    task_id = serializers.CharField(allow_null=True)
+    status = serializers.CharField()
+
+
 class InstanceSerializer(serializers.ModelSerializer):
     cluster_name = serializers.CharField(source="cluster.name", read_only=True)
     department_name = serializers.CharField(

@@ -136,6 +136,22 @@ def test_missing_credential_reports_failure(instance):
     assert "未配置账号密码" in outcome.error
 
 
+def test_manual_rotation_endpoint_rotates_credential(api_client, credential):
+    response = api_client.post(
+        f"/api/instances/{credential.instance_id}/rotate-password/"
+    )
+    assert response.status_code == 202
+    assert response.data["status"] == "queued"
+
+    credential.refresh_from_db()
+    assert decrypt_secret(credential.encrypted_password) != "OldPassw0rd!xyz"
+
+
+def test_manual_rotation_endpoint_requires_credential(api_client, instance):
+    response = api_client.post(f"/api/instances/{instance.id}/rotate-password/")
+    assert response.status_code == 400
+
+
 def test_rotate_all_dispatches_only_active_instances(credential, cluster):
     inactive_instance = Instance.objects.create(
         name="inactive-01",

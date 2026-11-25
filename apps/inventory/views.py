@@ -15,6 +15,7 @@ from .serializers import (
     ProbeBatchRequestSerializer,
     ProbeBatchResultSerializer,
     ProbeResultSerializer,
+    RotationTaskSerializer,
 )
 from .services import probe_instance, probe_instances
 
@@ -66,7 +67,7 @@ class InstanceViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         request=None,
-        responses={202: ProbeResultSerializer},
+        responses={202: RotationTaskSerializer},
         description="手动触发一次密码轮换（异步任务），用于验证定时任务逻辑。",
     )
     @action(detail=True, methods=["post"], url_path="rotate-password")

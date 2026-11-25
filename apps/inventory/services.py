@@ -60,6 +60,7 @@ def _probe_many(instances: list[Instance], timeout: float) -> list[ProbeResult]:
         instance.last_probe_ok = reachable
         instance.last_probe_latency_ms = latency_ms
         instance.last_probe_error = error
+        instance.updated_at = checked_at
         results.append(
             ProbeResult(
                 instance_id=instance.pk,
@@ -79,6 +80,7 @@ def _probe_many(instances: list[Instance], timeout: float) -> list[ProbeResult]:
             "last_probe_ok",
             "last_probe_latency_ms",
             "last_probe_error",
+            "updated_at",
         ],
     )
     return results

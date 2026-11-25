@@ -35,7 +35,7 @@ apps/
   credentials/         # 凭证、改密适配器、轮换服务、Celery 任务
   analytics/           # 部门/集群每日统计
   observability/       # 请求耗时中间件与指标
-tests/                 # 33 个单元/接口测试
+tests/                 # 36 个单元/接口测试
 docker-compose.yml     # web / worker / beat / postgres / redis
 ```
 
@@ -214,12 +214,14 @@ curl -u admin:your-password -X POST http://localhost:8000/api/instances/1/rotate
 pytest
 ```
 
-覆盖范围（33 个用例）：
+覆盖范围（36 个用例）：
 
 - 加密/解密、密文篡改、MultiFernet 密钥轮换；
 - 部门/集群/实例 CRUD、认证、过滤、搜索、唯一约束、密码不外泄；
+- 受 PROTECT 保护的删除返回 409 而不是 500；
 - 探活成功/失败/批量与缺失 ID；
 - 轮换成功、失败保留旧密码、并发跳过、stale 抢占、停用实例、无凭证；
+- 手动轮换接口的成功与 400 分支；
 - 每日统计的部门/集群两种维度、0 实例部门、幂等重跑、默认日期；
 - 中间件响应头、指标落库、排除路径、关闭开关；
 - beat 定时任务配置。

@@ -132,3 +132,9 @@ def test_search_instances(api_client, instance):
     response = api_client.get("/api/instances/?search=10.0.0.1")
     assert response.status_code == 200
     assert response.data["count"] == 1
+
+
+def test_delete_department_with_clusters_returns_conflict(api_client, cluster):
+    response = api_client.delete(f"/api/departments/{cluster.department_id}/")
+    assert response.status_code == 409
+    assert "关联数据" in response.data["detail"]
