@@ -13,6 +13,12 @@ def test_endpoints_require_authentication(unauthenticated_client):
     assert response.status_code in (401, 403)
 
 
+def test_root_redirects_to_api_docs(client):
+    response = client.get("/")
+    assert response.status_code == 302
+    assert response["Location"] == "/api/docs/"
+
+
 def test_department_crud(api_client):
     create_response = api_client.post(
         "/api/departments/", {"name": "运维部", "code": "ops"}, format="json"

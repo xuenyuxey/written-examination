@@ -80,6 +80,7 @@ docker compose exec web python manage.py seed_demo
 
 启动后：
 
+- 首页 http://localhost:8000/ 会自动跳转到 API 文档
 - OpenAPI 文档：http://localhost:8000/api/docs/
 - Django Admin：http://localhost:8000/admin/
 - 健康检查：http://localhost:8000/healthz
