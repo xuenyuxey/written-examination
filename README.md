@@ -1,6 +1,6 @@
 # 数据库实例管理系统
 
-基于 **Django 5.2 + Django REST Framework + Celery** 的企业内部数据库实例管理系统，覆盖笔试题全部要求：实例/集群/部门建模、CRUD、TCP 探活、12 小时密码轮换与加密存储、每日统计、请求耗时中间件。
+基于 **Django 5.2 + Django REST Framework + Celery** 的企业内部数据库实例管理系统，实例/集群/部门建模、CRUD、TCP 探活、12 小时密码轮换与加密存储、每日统计、请求耗时中间件。
 
 ## 功能对照
 
@@ -83,6 +83,7 @@ docker compose exec web python manage.py seed_demo
 - OpenAPI 文档：http://localhost:8000/api/docs/
 - Django Admin：http://localhost:8000/admin/
 - 健康检查：http://localhost:8000/healthz
+- 若 8000 被占用，可在 `.env` 中设置 `WEB_PORT=8008`，访问端口随之改变。
 - `web` 启动时自动执行 `migrate` 与 `collectstatic`；`worker`、`beat` 独立容器运行。
 
 演示密码轮换时，建议在 `.env` 中设置：
