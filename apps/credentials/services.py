@@ -69,6 +69,7 @@ def _record_failure(
     *,
     retryable: bool,
 ) -> RotationOutcome:
+    # 失败路径的统一收尾：先释放轮换权，再写审计日志，最后返回结果给任务层
     _release_claim(credential.pk)
     try:
         PasswordRotationLog.objects.create(
@@ -97,6 +98,9 @@ def rotate_instance_credential(
     changer: BasePasswordChanger | None = None,
 ) -> RotationOutcome:
     """轮换单个实例的账号密码。返回结果不会抛出业务异常。"""
+    # ---- 步骤 1：原子抢占轮换权 ----
+    # 只有 idle 或“in_progress 但已经超时”的凭证能被抢占。
+    # 这条 UPDATE 是并发控制的核心：多个 worker 同时处理同一实例时，只有一个能成功。
     now = timezone.now()
     stale_before = now - timedelta(
         minutes=settings.CREDENTIAL_ROTATION_STALE_MINUTES
@@ -130,6 +134,7 @@ def rotate_instance_credential(
             error="实例已停用或另一任务正在轮换",
         )
 
+    # ---- 步骤 2：读取凭证并确认实例仍处于启用状态 ----
     credential = (
         InstanceCredential.objects.select_related("instance__cluster")
         .filter(instance_id=instance_id)
@@ -147,14 +152,18 @@ def rotate_instance_credential(
             instance_id=instance_id, status="skipped", error="实例已停用"
         )
 
+    # ---- 步骤 3：解密旧密码 -> 生成新密码 -> 真正连库改密 ----
+    # 这段网络 IO 不放在数据库事务里，避免连接超时把行锁/事务拖住。
     started_at = timezone.now()
     try:
         if not credential.encrypted_password:
             raise PasswordChangeError(
                 "实例未保存初始密码，无法连接数据库改密", retryable=False
             )
+        # 用旧密码建立连接，这也是密码必须“可逆加密”而不是哈希的原因
         old_password = decrypt_secret(credential.encrypted_password)
         new_password = generate_password()
+        # 适配器按数据库类型选择：MySQL 走 PyMySQL，PG 走 psycopg
         active_changer = changer or get_password_changer(instance.cluster.db_type)
         active_changer.change_password(
             host=instance.host,
@@ -183,6 +192,8 @@ def rotate_instance_credential(
             retryable=False,
         )
 
+    # ---- 步骤 4：只有数据库侧改密成功，才加密新密码并落库 ----
+    # 这里再开一个短事务，保证“更新密文 + 释放轮换权”要么都成功、要么都失败。
     try:
         cipher, key_version = encrypt_secret(new_password)
         with transaction.atomic():
@@ -218,6 +229,8 @@ def rotate_instance_credential(
             retryable=False,
         )
 
+    # ---- 步骤 5：写成功审计日志 ----
+    # 日志写入失败不影响轮换结果（密码已经安全落库），只额外告警
     try:
         PasswordRotationLog.objects.create(
             instance=instance,

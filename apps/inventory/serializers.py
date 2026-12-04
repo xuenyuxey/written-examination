@@ -1,3 +1,13 @@
+"""实例相关序列化器。
+
+序列化器在 DRF 里同时承担三件事：
+1. 入参校验（host、port、唯一性、嵌套凭证）；
+2. ORM 对象 <-> JSON 的转换；
+3. 敏感字段的读写控制（密码只写不读）。
+
+实例的创建/更新与凭证写入放在同一个数据库事务里，
+避免“实例建好了但密码没存进去”的中间状态。
+"""
 import re
 
 from django.db import transaction
@@ -53,12 +63,15 @@ class RotationTaskSerializer(serializers.Serializer):
 
 
 class InstanceSerializer(serializers.ModelSerializer):
+    # 只读的展示字段：前端不用再查一次集群/部门就能显示名称
     cluster_name = serializers.CharField(source="cluster.name", read_only=True)
     department_name = serializers.CharField(
         source="cluster.department.name", read_only=True
     )
     db_type = serializers.CharField(source="cluster.db_type", read_only=True)
 
+    # write_only=True 是关键：入参可以带密码，响应里永远不会出现密码字段。
+    # 读凭证信息时只暴露“账号名 / 最近轮换时间 / 是否已设置密码”。
     credential = CredentialInputSerializer(write_only=True, required=False)
     credential_username = serializers.CharField(
         source="credential.username", read_only=True, default=None
@@ -119,12 +132,14 @@ class InstanceSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        # 先做友好的应用层校验；数据库唯一约束是最后一道防线
         cluster = attrs.get("cluster", getattr(self.instance, "cluster", None))
         host = attrs.get("host", getattr(self.instance, "host", None))
         port = attrs.get("port", getattr(self.instance, "port", None))
         if cluster is not None and host is not None and port is not None:
             qs = Instance.objects.filter(cluster=cluster, host=host, port=port)
             if self.instance is not None:
+                # 更新时排除自己，否则“不改地址只改名字”也会被判重复
                 qs = qs.exclude(pk=self.instance.pk)
             if qs.exists():
                 raise serializers.ValidationError(
@@ -134,6 +149,7 @@ class InstanceSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def create(self, validated_data):
+        # 凭证不是 Instance 表的字段，先 pop 出来，实例存好后再单独写凭证
         credential_data = validated_data.pop("credential", None)
         instance = super().create(validated_data)
         if credential_data:
@@ -150,6 +166,7 @@ class InstanceSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def _save_credential(instance, data):
+        # 明文密码只在这一刻存在：先加密，再落库；任何地方都不保存明文
         cipher, key_version = encrypt_secret(data["password"])
         InstanceCredential.objects.update_or_create(
             instance=instance,

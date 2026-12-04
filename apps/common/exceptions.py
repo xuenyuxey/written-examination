@@ -1,4 +1,8 @@
-"""DRF 统一异常处理。"""
+"""DRF 统一异常处理。
+
+DRF 默认只处理 APIException；Django 的 ProtectedError（删除被外键保护的数据）
+会漏成 500。这里统一翻译成 409 Conflict，让调用方拿到可理解的错误。
+"""
 from django.db.models import ProtectedError
 from rest_framework import status
 from rest_framework.response import Response

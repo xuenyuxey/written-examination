@@ -1,9 +1,23 @@
-"""请求耗时中间件。
+"""请求耗时中间件（HTTP 链路的第一站）。
 
-- 同步视图和异步视图都支持；
-- 响应头写入 X-Request-Duration-Ms；
-- 按配置采样写入 RequestMetric 表，排除静态资源 / 健康检查等路径；
-- 指标写入失败只记录日志，绝不影响主请求。
+以同步模式为例，一次请求的完整顺序是：
+
+    gunicorn
+      -> SecurityMiddleware
+      -> RequestDurationMiddleware   ← 本文
+      -> 认证 / 会话 / CSRF 等中间件
+      -> URL 路由
+      -> DRF ViewSet
+      -> ORM
+      -> PostgreSQL
+
+    响应再原路返回，RequestDurationMiddleware 在 finally 中结算总耗时。
+
+因此这里做两件事：
+1. 给响应加 X-Request-Duration-Ms 头；
+2. 把指标写入 RequestMetric 表（可采样、可排除、可关闭）。
+
+指标写入失败只记日志，绝不能影响业务请求。
 """
 import logging
 import random
@@ -24,17 +38,20 @@ class RequestDurationMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
-    # ---- 同步链路 ----
+    # ---- 同步链路（WSGI / gunicorn 默认走这里）----
     def __call__(self, request):
+        # 1. 请求刚进入时记下高精度起点
         started = time.perf_counter()
         response = None
         try:
+            # 2. 交给下游：其余中间件 -> URL -> DRF ViewSet -> ORM -> 数据库
             response = self.get_response(request)
             return response
         finally:
+            # 3. 无论正常返回还是抛异常，都在 finally 里结算耗时
             self._finish(request, response, time.perf_counter() - started)
 
-    # ---- 异步链路 ----
+    # ---- 异步链路（ASGI 部署时 Django 会调用 __acall__）----
     async def __acall__(self, request):
         started = time.perf_counter()
         response = None
@@ -42,12 +59,15 @@ class RequestDurationMiddleware:
             response = await self.get_response(request)
             return response
         finally:
+            # ORM / request.user 是同步 API，放回同步线程执行，避免阻塞事件循环
             await sync_to_async(self._finish, thread_sensitive=True)(
                 request, response, time.perf_counter() - started
             )
 
     def _finish(self, request, response, elapsed_seconds: float) -> None:
         duration_ms = elapsed_seconds * 1000
+
+        # 响应头：调用方 / 网关无需查库就能拿到本次耗时
         if response is not None:
             try:
                 response[HEADER_NAME] = f"{duration_ms:.3f}"
@@ -61,9 +81,11 @@ class RequestDurationMiddleware:
             getattr(response, "status_code", "-"),
             duration_ms,
         )
+        # 响应头给外部看，落库给内部做统计 / 排障
         self._persist(request, response, duration_ms)
 
     def _persist(self, request, response, duration_ms: float) -> None:
+        # 三层过滤：总开关 -> 路径排除 -> 采样率
         if response is None or not getattr(
             settings, "REQUEST_METRICS_ENABLED", True
         ):
@@ -80,6 +102,7 @@ class RequestDurationMiddleware:
         if sample_rate < 1.0 and random.random() > sample_rate:
             return
 
+        # 在同步上下文中读取 request.user，避免异步链路触发同步 ORM 报错
         user = getattr(request, "user", None)
         user_id = None
         if user is not None and getattr(user, "is_authenticated", False):
@@ -88,6 +111,8 @@ class RequestDurationMiddleware:
         try:
             from .models import RequestMetric
 
+            # 直接用 ORM 写入，链路最短、代码最直观；
+            # 如果 QPS 很高，可以改成 Celery 异步写或本地缓冲后批量插入。
             RequestMetric.objects.create(
                 method=request.method,
                 path=path[:512],

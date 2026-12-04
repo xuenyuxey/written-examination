@@ -43,9 +43,11 @@ INSTALLED_APPS = [
     "apps.observability",
 ]
 
+# 中间件的执行顺序：请求自上而下穿过列表，响应自下而上返回。
+# 耗时中间件放在靠前的位置，才能把认证、会话、CSRF、视图执行都算进总耗时。
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
-    # 放在靠前位置，统计包含认证、会话、CSRF 等中间件在内的完整请求耗时
+    # 横切逻辑：记录开始时间 -> 交给下游 -> 响应返回时算耗时、写响应头、落库
     "apps.observability.middleware.RequestDurationMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -76,12 +78,15 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
+# 数据库连接串由环境变量注入：本地默认 SQLite / Docker 中为 PostgreSQL，
+# 代码本身不感知具体数据库，便于开发和部署切换。
 DATABASES = {
     "default": env.db(
         "DATABASE_URL",
         default="postgres://postgres:postgres@localhost:5432/db_instance_manager",
     )
 }
+# 复用连接，减少每个请求重新建连的开销
 DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -109,6 +114,12 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # ---------------------------------------------------------------------------
 # Django REST Framework
 # ---------------------------------------------------------------------------
+# DRF 的全局请求处理约定：
+# - 认证：Session（浏览器/Admin）或 Basic Auth（curl/脚本）
+# - 权限：默认所有 API 必须登录
+# - 过滤：兼容 URL 查询参数 + 搜索 + 排序
+# - 分页：统一 20 条/页，避免列表接口拖垮数据库
+# - 异常：ProtectedError 统一转成 409，而不是 500
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
@@ -152,7 +163,10 @@ CELERY_TASK_SOFT_TIME_LIMIT = 240
 CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
 CELERY_TASK_EAGER_PROPAGATES = True
 
-# 每 12 小时轮换一次密码；每天 00:00 统计
+# Celery Beat 只负责“按时把任务投递到 broker（Redis）”，真正执行的是 worker。
+# 这里用 crontab 而不是 timedelta，是为了让执行时间点可预测：
+# - 每 12 小时：每天 00:00 和 12:00
+# - 每天统计：00:00
 CELERY_BEAT_SCHEDULE = {
     "rotate-instance-passwords": {
         "task": "apps.credentials.tasks.rotate_all_passwords",

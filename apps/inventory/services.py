@@ -1,4 +1,11 @@
-"""TCP 端口探活。"""
+"""TCP 端口探活。
+
+探测流程：
+1. socket.create_connection 只建立 TCP 连接，不执行数据库协议握手；
+2. 批量探测时把“网络等待”放进线程池，避免串行超时；
+3. 数据库写入统一回到调用线程，用 bulk_update 批量更新，
+   既避免跨线程复用连接，也比逐条 save 少很多 SQL。
+"""
 import logging
 import socket
 import time
@@ -26,7 +33,11 @@ class ProbeResult:
 
 
 def _tcp_probe(host: str, port: int, timeout: float) -> tuple[bool, float, str]:
-    """只做 TCP 连接探测，不执行任何数据库协议握手。"""
+    """只做 TCP 连接探测，不执行任何数据库协议握手。
+
+    返回 (是否可达, 耗时毫秒, 错误信息)。超时也算一种“不可达”，
+    耗时照样记录，便于判断是网络慢还是端口直接拒绝。
+    """
     started = time.perf_counter()
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -41,7 +52,8 @@ def _probe_many(instances: list[Instance], timeout: float) -> list[ProbeResult]:
     if not instances:
         return []
 
-    # 网络探测放到线程池；数据库写入统一回到当前线程，避免连接跨线程问题
+    # 阶段一：只做网络探测。
+    # 单实例直接同步执行，省掉线程池开销；批量才并发，且限制最大并发数。
     if len(instances) == 1:
         raw_results = [_tcp_probe(instances[0].host, instances[0].port, timeout)]
     else:
@@ -53,6 +65,7 @@ def _probe_many(instances: list[Instance], timeout: float) -> list[ProbeResult]:
             ]
             raw_results = [future.result() for future in futures]
 
+    # 阶段二：回到当前线程，把结果汇总写回模型实例
     checked_at = timezone.now()
     results: list[ProbeResult] = []
     for instance, (reachable, latency_ms, error) in zip(instances, raw_results):
@@ -73,6 +86,7 @@ def _probe_many(instances: list[Instance], timeout: float) -> list[ProbeResult]:
             )
         )
 
+    # 阶段三：一次 bulk_update 写完所有实例的探活字段，减少 SQL 次数
     Instance.objects.bulk_update(
         instances,
         [

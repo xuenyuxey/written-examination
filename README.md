@@ -36,8 +36,12 @@ apps/
   analytics/           # 部门/集群每日统计
   observability/       # 请求耗时中间件与指标
 tests/                 # 36 个单元/接口测试
+docs/                  # 请求链路串讲等设计文档
 docker-compose.yml     # web / worker / beat / postgres / redis
 ```
+
+> 从 HTTP 请求到数据库的完整调用链、异步任务链路和每一步的设计原因，
+> 见 [docs/REQUEST_FLOW.md](docs/REQUEST_FLOW.md)。代码里也按同样的顺序加了中文注释。
 
 ## 数据模型
 
@@ -164,6 +168,12 @@ curl -u admin:your-password -X POST http://localhost:8000/api/instances/1/probe/
 # 手动触发轮换
 curl -u admin:your-password -X POST http://localhost:8000/api/instances/1/rotate-password/
 ```
+
+## 请求链路串讲
+
+一次请求如何经过中间件、URL、ViewSet、Serializer、ORM 落到数据库；
+密码轮换如何从 API 投递到 Celery worker 再连接目标库，
+详见 **[docs/REQUEST_FLOW.md](docs/REQUEST_FLOW.md)**。
 
 ## 关键设计说明
 

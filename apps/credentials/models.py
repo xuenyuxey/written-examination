@@ -10,6 +10,7 @@ class InstanceCredential(TimeStampedModel):
         IDLE = "idle", "空闲"
         IN_PROGRESS = "in_progress", "轮换中"
 
+    # 一对一把凭证拆出实例表：列表接口天然不会带出密码，权限/审计也能独立演进
     instance = models.OneToOneField(
         "inventory.Instance",
         verbose_name="实例",
@@ -17,9 +18,12 @@ class InstanceCredential(TimeStampedModel):
         related_name="credential",
     )
     username = models.CharField("账号", max_length=128)
+    # 只存 Fernet 密文的字节；editable=False 让它不会出现在 ModelForm / Admin 表单
     encrypted_password = models.BinaryField("加密密码", default=b"", editable=False)
+    # 用于密钥轮换审计：记录写入时使用的密钥版本，解密靠 MultiFernet 依次尝试
     encryption_key_version = models.PositiveSmallIntegerField("密钥版本", default=1)
     rotated_at = models.DateTimeField("最近设置/轮换时间", null=True, blank=True)
+    # 轮换状态是并发控制的“锁”：idle -> in_progress -> idle
     rotation_state = models.CharField(
         "轮换状态",
         max_length=16,
@@ -27,6 +31,7 @@ class InstanceCredential(TimeStampedModel):
         default=RotationState.IDLE,
         editable=False,
     )
+    # 配合 stale 超时判断：worker 崩溃后，超时的 in_progress 可以被重新抢占
     rotation_started_at = models.DateTimeField(
         "本轮轮换开始时间", null=True, blank=True, editable=False
     )

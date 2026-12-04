@@ -4,6 +4,7 @@ from .models import Cluster, Department
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
+    # 优先使用 ViewSet annotate 出来的值；单对象场景（如 create 响应）才回退到 count()
     cluster_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -32,6 +33,7 @@ class DepartmentSerializer(serializers.ModelSerializer):
 
 
 class ClusterSerializer(serializers.ModelSerializer):
+    # 只读展示字段：接口返回部门名和枚举中文名，前端不用再做映射
     department_name = serializers.CharField(source="department.name", read_only=True)
     db_type_display = serializers.CharField(source="get_db_type_display", read_only=True)
     environment_display = serializers.CharField(

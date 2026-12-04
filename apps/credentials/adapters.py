@@ -1,8 +1,16 @@
-"""不同数据库的改密适配器。
+"""不同数据库的改密适配器（策略模式）。
 
-说明：这里使用实例自身的账号连接数据库，并修改当前账号的密码
-（MySQL: ALTER USER USER()；PostgreSQL: ALTER ROLE CURRENT_USER），
-因此不需要额外保存管理员账号。
+为什么使用实例自身的账号连接：
+- 不需要额外维护 root / superuser 凭证；
+- MySQL 和 PostgreSQL 都允许角色修改自己的密码；
+- 连接成功本身就是对“旧密码仍然有效”的一次校验。
+
+适配器只负责“连接目标库 + 执行改密 SQL”，
+密码生成、加密、审计、并发控制都在 service 层，职责边界清晰。
+
+错误分两类：
+- retryable=True：网络/连接类问题，Celery 可以退避重试；
+- retryable=False：认证失败、权限不足等，重试也不会成功。
 """
 import logging
 from abc import ABC, abstractmethod
@@ -19,6 +27,8 @@ class PasswordChangeError(Exception):
 
 
 class BasePasswordChanger(ABC):
+    """扩展点：新增一种数据库，只需要实现这个接口并注册到 PASSWORD_CHANGERS。"""
+
     @abstractmethod
     def change_password(
         self,
@@ -138,6 +148,11 @@ PASSWORD_CHANGERS: dict[str, type[BasePasswordChanger]] = {
 
 
 def get_password_changer(db_type: str) -> BasePasswordChanger:
+    """工厂函数：根据数据库类型和运行模式返回具体适配器。
+
+    SIMULATE_PASSWORD_CHANGE=True 时统一走模拟实现，
+    这样没有真实实例也能演示完整的任务链路 / 跑 CI。
+    """
     if getattr(settings, "SIMULATE_PASSWORD_CHANGE", False):
         return SimulatedPasswordChanger()
     changer_cls = PASSWORD_CHANGERS.get(db_type)
