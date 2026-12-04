@@ -4,14 +4,17 @@
 
 ## 功能对照
 
-| 题目要求 | 实现位置 |
+| 题目要求 | 实现位置（文件 → 关键函数/类） |
 |---|---|
-| 1. 实例、集群、部门模型 | `apps/organization/models.py`、`apps/inventory/models.py` |
-| 2. CRUD 接口 + TCP 探活 API | `apps/organization/views.py`、`apps/inventory/views.py`、`apps/inventory/services.py` |
-| 3. 每 12 小时随机轮换密码并加密记录 | `apps/credentials/`、`config/settings/base.py` 中的 beat 配置 |
-| 4. 每天 00:00 按部门/集群统计并入库 | `apps/analytics/` |
-| 5. 请求耗时中间件 | `apps/observability/middleware.py` |
-| 附加：审计、探活历史字段、OpenAPI 文档、Docker 部署、单元测试 | 见下文 |
+| 1. 实例、集群、部门模型 | `apps/organization/models.py` → `Department`、`Cluster`；`apps/inventory/models.py` → `Instance`；支撑模型：`InstanceCredential`、`PasswordRotationLog`、`DepartmentDailyStat`、`ClusterDailyStat`、`RequestMetric` |
+| 2. CRUD 接口 + TCP 探活 API | `apps/organization/views.py` → `DepartmentViewSet`、`ClusterViewSet`；`apps/inventory/views.py` → `InstanceViewSet`（CRUD 继承自 `ModelViewSet`，自定义 `probe`、`probe_batch`）；`apps/inventory/services.py` → `_tcp_probe`、`_probe_many`、`probe_instance`、`probe_instances`；`apps/inventory/serializers.py` → `InstanceSerializer.validate/create/update/_save_credential` |
+| 3. 每 12 小时随机轮换密码并加密记录 | 定时：`config/settings/base.py` → `CELERY_BEAT_SCHEDULE["rotate-instance-passwords"]`；任务：`apps/credentials/tasks.py` → `rotate_all_passwords`、`rotate_instance_password`；核心：`apps/credentials/services.py` → `rotate_instance_credential`、`generate_password`；改密：`apps/credentials/adapters.py` → `MySQLPasswordChanger.change_password`、`PostgreSQLPasswordChanger.change_password`；加密：`apps/common/crypto.py` → `encrypt_secret`、`decrypt_secret` |
+| 4. 每天 00:00 按部门/集群统计并入库 | 定时：`config/settings/base.py` → `CELERY_BEAT_SCHEDULE["collect-daily-instance-stats"]`；任务：`apps/analytics/tasks.py` → `collect_daily_instance_stats`；模型：`apps/analytics/models.py` → `DepartmentDailyStat`、`ClusterDailyStat`；补数：`apps/analytics/management/commands/collect_stats.py` → `Command.handle` |
+| 5. 请求耗时中间件 | 注册：`config/settings/base.py` → `MIDDLEWARE`；实现：`apps/observability/middleware.py` → `RequestDurationMiddleware.__call__/__acall__/_finish/_persist`；模型：`apps/observability/models.py` → `RequestMetric` |
+| 附加：审计、探活快照、OpenAPI、Docker、测试 | 审计：`PasswordRotationLog`；探活快照：`Instance.last_probe_*`；OpenAPI：`config/urls.py` + `@extend_schema`；Docker：`Dockerfile` / `docker-compose.yml`；测试：`tests/test_*.py` |
+
+> 更细的函数级映射（每个函数的职责、请求调用链、测试分布）见
+> [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md)。
 
 ## 技术栈
 
@@ -35,7 +38,7 @@ apps/
   credentials/         # 凭证、改密适配器、轮换服务、Celery 任务
   analytics/           # 部门/集群每日统计
   observability/       # 请求耗时中间件与指标
-tests/                 # 36 个单元/接口测试
+tests/                 # 37 个单元/接口测试
 docs/                  # 请求链路串讲等设计文档
 docker-compose.yml     # web / worker / beat / postgres / redis
 ```
@@ -226,7 +229,7 @@ curl -u admin:your-password -X POST http://localhost:8000/api/instances/1/rotate
 pytest
 ```
 
-覆盖范围（36 个用例）：
+覆盖范围（37 个用例）：
 
 - 加密/解密、密文篡改、MultiFernet 密钥轮换；
 - 部门/集群/实例 CRUD、认证、过滤、搜索、唯一约束、密码不外泄；
